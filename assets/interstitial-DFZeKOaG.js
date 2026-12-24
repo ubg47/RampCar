@@ -1,0 +1,1 @@
+import{_ as e}from"./poki-DeWWkmYu.js";function t(t){return e(t)}export{t as maybeInterstitial};

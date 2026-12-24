@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <!-- `user-scalable=no` is read by everything except iOS Safari, which has
+         ignored it since iOS 10 — ui/kiosk.js is what actually stops a pinch
+         there. `viewport-fit=cover` is what makes `env(safe-area-inset-*)`
+         return a real number; the stylesheet asks for it in 48 places and was
+         getting the fallback in all of them. -->
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <title>RAMP RACE — Grand Theft Ramp</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🚔</text></svg>" />
+    <!-- UI scale, before anything is painted: one number, `--u`, that every rem is multiplied by (html { font-size:
+         10px * --u }). pocket-goal's rule (src/ui/uiscale.js there): the reference window is 1280x720 on a desktop and
+         1100x600 on phones and tablets — thumbs need the UI about a fifth bigger than a mouse does — matched on the
+         shorter side, floor 0.42 (a 640x360 portal frame stays readable), cap 1.6. A phone held sideways is ~60 rem
+         tall at any width, so every screen fits 60 rem of height. html.touch / html.desk say which it is; ?touch=1
+         forces the phone layout with a mouse. Inline and synchronous, or the boot screen paints at one size first.
+         Held upright, the reference turns with it (600x1100, 720x1280): a portrait phone is ~60 rem WIDE, and
+         html.portrait gives every screen its upright layout (kit.css, the "upright" section). -->
+    <script>
+      (function () {
+        var q = new URLSearchParams(location.search);
+        var touch = false ? false
+          : matchMedia('(pointer: coarse)').matches || (navigator.maxTouchPoints > 1 && matchMedia('(hover: none)').matches);
+        var html = document.documentElement;
+        html.classList.toggle('touch', touch);
+        html.classList.toggle('desk', !touch);
+        function apply() {
+          var portrait = innerHeight > innerWidth * 1.05;
+          var ref = touch ? [1100, 600] : [1280, 720];
+          if (portrait) ref = [ref[1], ref[0]];
+          html.classList.toggle('portrait', portrait);
+          var m = Math.min(innerWidth / ref[0], innerHeight / ref[1]);
+          html.style.setProperty('--u', Math.max(0.42, Math.min(1.6, m)).toFixed(4));
+        }
+        apply();
+        addEventListener('resize', apply);
+      })();
+    </script>
+    <script type="module" crossorigin src="./assets/main-CmT1_ewp.js"></script>
+    <link rel="modulepreload" crossorigin href="./assets/modulepreload-polyfill-Dezn_h7o.js">
+    <link rel="modulepreload" crossorigin href="./assets/poki-DeWWkmYu.js">
+    <link rel="modulepreload" crossorigin href="./assets/three.core-D5SRHxNW.js">
+    <link rel="modulepreload" crossorigin href="./assets/loaders-CO37KUcA.js">
+    <link rel="modulepreload" crossorigin href="./assets/rampCar-B-zE9l4z.js">
+    <link rel="modulepreload" crossorigin href="./assets/driveCars-Cvw1TKR0.js">
+    <link rel="modulepreload" crossorigin href="./assets/preload-helper-HclGiUj8.js">
+    <link rel="modulepreload" crossorigin href="./assets/physics-aX_8LbHP.js">
+    <link rel="modulepreload" crossorigin href="./assets/i18n-DulFrvOH.js">
+    <link rel="modulepreload" crossorigin href="./assets/paints-ABtxaPA3.js">
+    <link rel="modulepreload" crossorigin href="./assets/prefs-Cs4gOObN.js">
+    <link rel="modulepreload" crossorigin href="./assets/piggy-DswLsSmr.js">
+    <link rel="modulepreload" crossorigin href="./assets/boards-B2iQtpaf.js">
+    <link rel="stylesheet" crossorigin href="./assets/main-BmE3hxPi.css">
+    <link rel="stylesheet" crossorigin href="./assets/style-BZKtdySv.css">
+    <link rel="modulepreload" href="./assets/RoomEnvironment-CDi494ce.js">
+    <link rel="modulepreload" href="./assets/game-CgSujsub.js">
+    <link rel="modulepreload" href="./assets/three.core-D5SRHxNW.js">
+    <link rel="preload" href="./models/ramp-car-draco.glb" as="fetch" crossorigin>
+  </head>
+  <body>
+    <!-- Boot shield: the game's own loading screen, above EVERYTHING — a
+         portal SDK's own loader draws itself at a huge z-index and would
+         otherwise sit on top of ours (learned from block-craft, which hit
+         exactly this on a portal). Shown from the first byte
+         of HTML, hidden by main.js when the menu or the race screen is up.
+         pocket-goal's boot: the kit's blue, the logo, a gold bar, a tip. -->
+    <div id="boot-shield" class="boot-shield">
+      <div class="boot-in">
+        <div class="boot-logo"><span class="l1">RAMP</span><span class="l2">RACE</span></div>
+        <div class="boot-bar"><i id="boot-fill"></i></div>
+        <div id="boot-text" class="boot-text" data-i18n="load.starting">Starting the engine…</div>
+        <div id="boot-tip" class="boot-tip"></div>
+      </div>
+    </div>
+    <script>
+      /*
+       * A loading bar that never stands still (2026-12-11, the owner: "the progress must always be visible; now the bar
+       * stops at the start"). It moved only when a boot step finished, and the long waits are single steps: the main
+       * script downloading before any of our code runs, the portal's handshake, the game's chunk, the car model, the
+       * world build. So the shown value eases toward the current stage's ceiling and, past it, keeps trickling toward
+       * 97% — slower and slower, never stopped; a finished step only raises the floor and the ceiling. Monotonic.
+       * window.__creepBar(fill) is the same bar for the race's loading screen (menus.js).
+       */
+      window.__creepBar = function (fill) {
+        var p = 0, floor = 0, cap = 0, last = 0, running = false, shown = -1, done = false;
+        function frame(now) {
+          if (!fill.isConnected || (done && p >= 100)) { running = false; return; }
+          var dt = last ? Math.min(0.1, (now - last) / 1000) : 0;
+          last = now;
+          if (done) p = Math.min(100, p + Math.max(4, (100 - p) * 8) * dt);
+          else if (p < floor) p += (floor - p) * Math.min(1, dt * 6);
+          else p = Math.min(97, p + Math.max((cap - p) / 1.6, (97 - p) * 0.02) * dt);
+          if (Math.abs(p - shown) >= 0.05) { shown = p; fill.style.width = p.toFixed(2) + '%'; }
+          requestAnimationFrame(frame);
+        }
+        function go() { if (!running) { running = true; last = 0; requestAnimationFrame(frame); } }
+        fill.style.transition = 'none';
+        return {
+          set: function (f, c) { floor = Math.max(floor, f); cap = Math.max(cap, c, floor + 1); go(); },
+          finish: function () { done = true; go(); },
+          get value() { return p; },
+        };
+      };
+      (function () {
+        var fill = document.getElementById('boot-fill');
+        if (!fill) return;
+        window.__bootBar = window.__creepBar(fill);
+        window.__bootBar.set(2, 22);   // the page's own scripts are downloading
+      })();
+    </script>
+
+    <div id="app">
+      <canvas id="scene"></canvas>
+
+      <!-- ============ #ui ============
+           The one root every screen lives in, pocket-goal's shape: pointer-events: none on the root, buttons opt in,
+           so a press that misses a control lands on the canvas (the car on the turntable is dragged through it).
+           First the HUD and the two race overlays written here; then ui/menus.js appends its screens — the start
+           card, the lobby, the locker (garage / shop), the career, the settings / profile / daily popups, the pause,
+           the results and LEVEL UP, the WIN card, the race's loading screen, the turn-your-phone card — so every
+           screen draws over the HUD. Styled by ui/kit.css. -->
+      <div id="ui">
+        <!-- ============ HUD ============
+             pocket-goal's places: the objective top-left, score and clock top-centre with the wanted stars under
+             them, the speed dial bottom-right (top-right on a phone, beside the pause), the keys along the bottom-left
+             on a desktop, the thumb controls on a phone. ui/hud.js writes it; the ids are its contract. -->
+        <div id="hud" class="hud hidden">
+          <div id="mission" class="mission hidden" aria-hidden="true">
+            <span id="mission-chip" class="mchip"></span>
+            <span id="mission-label" class="mlabel"></span>
+            <span class="mprog"><span class="mbar"><i id="mission-fill"></i></span><span id="mission-n" class="mn num"></span></span>
+          </div>
+
+          <div class="scorebar">
+            <div class="sb gold"><img class="ico pic" src="./ui/icon/trophy.webp" alt="" draggable="false"><span id="score" class="num">0</span></div>
+            <div id="time" class="clock num">0:00</div>
+          </div>
+          <!-- the stars are built by hud.js; the arrest bar fills under them while the police have the car pinned -->
+          <div id="wanted" class="wanted"></div>
+          <div id="arrest" class="arrest hidden" aria-hidden="true">
+            <div class="arrest-tag" data-i18n="hud.arrest">ARREST</div>
+            <div class="abar"><i id="arrest-fill"></i></div>
+          </div>
+          <!-- the lobby's SHIELD, on for this run until an arrest spends it (hud.setShield) -->
+          <div id="shield-on" class="shieldOn hidden" aria-hidden="true"><i class="ico pi" style="-webkit-mask-image:url(./ui/picto/shield.webp);mask-image:url(./ui/picto/shield.webp)" aria-hidden="true"></i></div>
+          <div id="cheer" class="cheer"></div>
+          <!-- The SHOCKWAVE's offer when the police close in (game._updateShockOffer): opens the offer card over the
+               paused run, which is where the ad is chosen. E on a keyboard: a locked pointer has no cursor to aim. -->
+          <button id="shock-btn" class="btn purple shockBtn hidden" aria-label="Shockwave" data-i18n-aria="hud.shock"><i class="ico pi" style="-webkit-mask-image:url(./ui/picto/ad.webp);mask-image:url(./ui/picto/ad.webp)" aria-hidden="true"></i><img class="ico pic" src="./ui/icon/bomb.webp" alt="" draggable="false"><span data-i18n="hud.shock">SHOCKWAVE</span><b class="kcap" aria-hidden="true">E</b></button>
+
+          <!-- Speed and nitro on one dial, two arcs round one centre: speed outside, nitro inside. A 270° arc of a
+               circle whose length is 100 (pathLength), so hud.js fills it with one dashoffset. -->
+          <div class="speedo">
+            <svg viewBox="0 0 120 120" aria-hidden="true">
+              <circle class="bg" cx="60" cy="60" r="57" />
+              <circle class="track" cx="60" cy="60" r="48" pathLength="100" />
+              <circle id="speedo-fill" class="fg" cx="60" cy="60" r="48" pathLength="100" />
+              <circle class="ntrack" cx="60" cy="60" r="38" pathLength="100" />
+              <circle id="nitro-fill" class="nfg" cx="60" cy="60" r="38" pathLength="100" />
+            </svg>
+            <div class="n">
+              <span id="gear" class="gear">N</span>
+              <b id="speed" class="num">0</b><small data-i18n="unit.kmh">KM/H</small>
+              <span class="nit"><i class="ico pi" style="-webkit-mask-image:url(./ui/picto/bolt.webp);mask-image:url(./ui/picto/bolt.webp)" aria-hidden="true"></i><span id="nitro" class="num">0</span></span>
+            </div>
+          </div>
+
+          <div id="drift" class="drift hidden" aria-hidden="true">
+            <div class="drift-tag" data-i18n="hud.drift">DRIFT</div>
+            <div class="drift-pts"><span id="drift-score" class="num">0</span></div>
+            <div class="dbar"><i id="drift-fill"></i></div>
+          </div>
+
+          <div id="hitmarks" class="hitmarks"></div>
+          <div id="feed" class="feed"></div>
+          <div id="popups" class="popups"></div>
+          <div id="radio" class="radio"></div>
+          <div id="busted-warning" class="busted-warning hidden" data-i18n="hud.surrounded">SURROUNDED! GET OUT!</div>
+          <div id="crosshair" class="crosshair"></div>
+
+          <!-- the keys, along the bottom-left, as pocket-goal does: permanent, small, keyboard only -->
+          <div id="keylegend" class="hints" aria-hidden="true">
+            <span class="hint"><b>W S</b><span data-i18n="k.key.drive">drive</span></span><span class="hint"><b>A D</b><span data-i18n="k.key.steer">steer</span></span><span class="hint"><b data-i18n="key.space">Space</b><span data-i18n="k.key.drift">drift</span></span><span class="hint"><b>Shift</b><span data-i18n="k.key.nitro">nitro</span></span>
+            <span class="hint"><b>C</b><span data-i18n="k.key.camera">camera</span></span><span class="hint"><b>V</b><span data-i18n="k.key.look">look back</span></span><span class="hint"><b>R</b><span data-i18n="k.key.respawn">respawn</span></span><span class="hint"><b>Esc</b><span data-i18n="k.key.pause">pause</span></span>
+          </div>
+
+          <!-- First-run key card. Keyboard only: on a touchscreen the thumb controls are their own tutorial. Shown by
+               HUD.showKeyHint and taken away as soon as the player drives. -->
+          <div id="keyhint" class="keyhint hidden" aria-hidden="true">
+            <div class="caps">
+              <span class="cap">W</span>
+              <div class="cap-row"><span class="cap">A</span><span class="cap">S</span><span class="cap">D</span></div>
+            </div>
+            <div class="keyhint-label" data-i18n="hud.keyhint" data-i18n-html>USE FOR <em>CONTROL</em></div>
+          </div>
+
+          <!-- Thumb controls, pocket-goal's DPAD places: ◀ ▶ under the left thumb, the pedals, NITRO and DRIFT under
+               the right, pause top-right. Shown only where there is a touchscreen (Input.attachTouch); every
+               .touch-btn feeds the same key set the keyboard does. -->
+          <div id="touch" class="touch hidden">
+            <button class="touch-btn tcBtn steerL" data-key="KeyA" aria-label="Steer left" data-i18n-aria="aria.steer_left"><i class="ico pi" style="-webkit-mask-image:url(./ui/picto/chevL.webp);mask-image:url(./ui/picto/chevL.webp)" aria-hidden="true"></i></button>
+            <button class="touch-btn tcBtn steerR" data-key="KeyD" aria-label="Steer right" data-i18n-aria="aria.steer_right"><i class="ico pi" style="-webkit-mask-image:url(./ui/picto/chevR.webp);mask-image:url(./ui/picto/chevR.webp)" aria-hidden="true"></i></button>
+            <button class="touch-btn tcBtn boost nitro" data-key="ShiftLeft" aria-label="Nitro" data-i18n-aria="ctrl.nitro"><i class="ico pi" style="-webkit-mask-image:url(./ui/picto/bolt.webp);mask-image:url(./ui/picto/bolt.webp)" aria-hidden="true"></i></button>
+            <button class="touch-btn tcBtn driftBtn" data-key="Space" aria-label="Drift" data-i18n-aria="aria.drift"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4.5 13.5a8 8 0 0 1 13.6-5.7l1.4-1.4c.5-.5 1.4-.1 1.4.6v5c0 .5-.4.9-.9.9h-5c-.7 0-1.1-.9-.6-1.4l1.6-1.6a5 5 0 0 0-8.5 3.6z"/><path fill="currentColor" d="M3 17.3c0-.8.6-1.4 1.4-1.4h15.2a1.4 1.4 0 1 1 0 2.8H4.4c-.8 0-1.4-.6-1.4-1.4z" opacity=".7"/></svg></button>
+            <button class="touch-btn tcPedal gas" data-key="KeyW" aria-label="Accelerate" data-i18n-aria="aria.gas">
+              <svg class="pedalArt" viewBox="0 0 70 112" aria-hidden="true">
+                <path d="M5 9 Q5 4 10 4 H60 Q65 4 65 9 L59 104 Q58.6 108 54 108 H16 Q11.4 108 11 104 Z" fill="#8ea5d6"/>
+                <path d="M5 6 Q5 1 10 1 H60 Q65 1 65 6 L59 100 Q58.6 104 54 104 H16 Q11.4 104 11 100 Z" fill="#f4f7ff" stroke="#031230" stroke-width="3.5"/>
+                <g stroke="#7d91c4" stroke-width="5" stroke-linecap="round"><path d="M17 20H53M17.8 36H52.2M18.6 52H51.4M19.4 68H50.6M20.2 84H49.8"/></g></svg>
+            </button>
+            <button class="touch-btn tcPedal brake" data-key="KeyS" aria-label="Brake" data-i18n-aria="aria.brake">
+              <svg class="pedalArt" viewBox="0 0 84 50" aria-hidden="true">
+                <rect x="2" y="7" width="80" height="41" rx="9" fill="#8ea5d6"/>
+                <rect x="2" y="2" width="80" height="41" rx="9" fill="#f4f7ff" stroke="#031230" stroke-width="3.5"/>
+                <g stroke="#7d91c4" stroke-width="5" stroke-linecap="round"><path d="M16 16H68M16 29H68"/></g></svg>
+            </button>
+            <button id="touch-pause" class="tcRound tcPause" aria-label="Pause" data-i18n-aria="ctrl.pause"><i class="ico pi" style="-webkit-mask-image:url(./ui/picto/pause.webp);mask-image:url(./ui/picto/pause.webp)" aria-hidden="true"></i></button>
+          </div>
+        </div>
+
+        <!-- A new objective announces itself centre-screen, then flies up into the mission card top-left — the flight
+             says where to look for it from then on. See game._announceMission. -->
+        <div id="mission-fly" class="mission-fly hidden" aria-hidden="true">
+          <b id="mf-title"></b>
+          <span id="mf-text"></span>
+        </div>
+        <!-- First-session teaching line: players dodged traffic because every driving game taught them to. Shown on
+             the first-ever mission, gone the moment the first car flies — the launch itself is the lesson. -->
+        <div id="ram-hint" class="ram-hint hidden" aria-hidden="true">
+          <b data-i18n="hud.ram_title">💥 RAM THE CARS!</b>
+          <span data-i18n="hud.ram_sub">Hit traffic head-on — your car is the ramp</span>
+        </div>
+      </div>
+
+    </div>
+
+  </body>
+</html>

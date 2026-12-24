@@ -1,0 +1,1 @@
+import{a as e}from"./piggy-DswLsSmr.js";export{e as piggyDeposit};

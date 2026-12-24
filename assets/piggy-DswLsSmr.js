@@ -1,0 +1,1 @@
+import{a as e,t}from"./prefs-Cs4gOObN.js";var n=`rr-piggy`,r=5e3,i=.1;function a(){let e=Number(t(n));return Number.isFinite(e)&&e>0?Math.min(r,Math.floor(e)):0}function o(t){let o=Math.floor((Number(t)||0)*i);if(o<=0)return a();let s=Math.min(r,a()+o);return e(n,String(s)),s}function s(){let t=a();return t<500?0:(e(n,`0`),t)}export{o as a,s as i,i as n,a as r,r as t};
